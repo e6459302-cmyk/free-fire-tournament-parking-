@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FF Arena</title>
+
+<style>
+  :root { --bg:#f4f4f7; --card:#fff; --text:#16161d; --muted:#6b6b7a; --accent:#ff5a1f; --line:#e3e3ea; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#101014; --card:#1b1b22; --text:#f1f1f5; --muted:#9a9aaa; --line:#2c2c36; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0 auto; max-width:640px; background:var(--bg); color:var(--text);
+         font:15px/1.5 system-ui, "Noto Sans Bengali", sans-serif; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:16px; }
+  h1 { margin:0; font-size:20px; color:var(--accent); }
+  nav { display:flex; gap:6px; padding:0 12px 10px; overflow-x:auto; }
+  main { padding:0 12px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .tag { font-size:12px; background:var(--bg); border-radius:8px; padding:2px 8px; color:var(--muted); }
+  .muted { color:var(--muted); font-size:13px; }
+  .big { font-size:28px; font-weight:700; }
+  .pay { font-size:20px; font-weight:700; color:var(--accent); letter-spacing:1px; }
+  input, select { width:100%; padding:10px; margin:4px 0 8px; border:1px solid var(--line);
+                  border-radius:10px; background:var(--bg); color:var(--text); font:inherit; }
+  button { border:1px solid var(--line); background:var(--card); color:var(--text);
+           border-radius:20px; padding:8px 14px; font:inherit; cursor:pointer; white-space:nowrap; }
+  button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+</style>
+</head>
+
+<body>
+<header>
+  <h1 id="appName">🔥 FF Arena</h1>
+  <span id="balance" class="tag"></span>
+</header>
+<nav id="nav"></nav>
+<main id="view"></main>
+
+<script>
+/* ===== ১. ডেটা সংরক্ষণ (এখন শুধু ওই ব্রাউজারে থাকে) ===== */
+var KEY = "ff_arena_v1";
+
+var DEFAULT_DB = {
+  settings: { appName: "FF Arena", payNumber: "01916214271", minDeposit: 15, minWithdraw: 100, adminPass: "admin123" },
+  tournaments: [
+    { id: "t1", type: "BR Rank",   title: "BR Rank Match", fee: 20, prize: 500, slots: 48, time: "আজ রাত ৯টা" },
+    { id: "t2", type: "CS Rank",   title: "CS Rank 4v4",   fee: 30, prize: 200, slots: 8,  time: "আজ রাত ১০টা" },
+    { id: "t3", type: "Lone Wolf", title: "Lone Wolf 1v1", fee: 15, prize: 60,  slots: 2,  time: "আগামীকাল ৮টা" }
+  ],
+  users: {},
+  requests: [],
+  joins: []
+};
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || DEFAULT_DB; }
+  catch (e) { return DEFAULT_DB; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(DB)); }
+
+var DB = load();
+var tab = "home";
+var me = localStorage.getItem(KEY + "_me") || null;
+var isAdmin = sessionStorage.getItem(KEY + "_admin") == "1";
+
+/* ===== ২. হেল্পার ===== */
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+  });
+}
+function val(id) { var e = document.getElementById(id); return e ? e.value.trim() : ""; }
+function uid() { return "i" + Date.now() + Math.random().toString(36).slice(2, 6); }
+function S() { return DB.settings; }
+
+/* ===== ৩. পেজ আঁকা ===== */
+function render() {
+  document.getElementById("appName").textContent = "🔥 " + S().appName;
+  document.title = S().appName;
+  document.getElementById("balance").textContent = me ? "৳" + DB.users[me].balance : "লগইন করুন";
+
+  var tabs = [["home","টুর্নামেন্ট"], ["wallet","ওয়ালেট"], ["my","আমার ম্যাচ"], ["admin","অ্যাডমিন"]];
+  document.getElementById("nav").innerHTML = tabs.map(function (t) {
+    return '<button class="' + (tab == t[0] ? "on" : "") + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
+  }).join("");
+
+  var v = document.getElementById("view");
+  if (tab == "admin") { v.innerHTML = isAdmin ? adminHTML() : adminLoginHTML(); return; }
+  if (!me) { v.innerHTML = loginHTML(); return; }
+  if (tab == "home")   v.innerHTML = homeHTML();
+  if (tab == "wallet") v.innerHTML = walletHTML();
+  if (tab == "my")     v.innerHTML = myHTML();
+}
+
+function loginHTML() {
+  return '<div class="card"><b>লগইন / রেজিস্ট্রেশন</b>' +
+    '<input id="lname" placeholder="আপনার নাম">' +
+    '<input id="lphone" placeholder="মোবাইল নম্বর (১১ ডিজিট)">' +
+    '<button class="primary" data-act="login">চালিয়ে যান</button></div>';
+}
+
+function homeHTML() {
+  if (!DB.tournaments.length) return '<p class="muted">কোনো টুর্নামেন্ট নেই</p>';
+  return DB.tournaments.map(function (t) {
+    return '<div class="card">' +
+      '<div class="row"><b>' + esc(t.title) + '</b><span class="tag">' + esc(t.type) + '</span></div>' +
+      '<div class="muted">' + esc(t.time) + ' · স্লট ' + esc(t.slots) + '</div>' +
+      '<div class="row" style="margin-top:8px"><span>এন্ট্রি ৳' + esc(t.fee) + ' · প্রাইজ ৳' + esc(t.prize) + '</span>' +
+      '<button class="primary" data-join="' + t.id + '">জয়েন</button></div></div>';
+  }).join("");
+}
+
+function walletHTML() {
+  return '<div class="card"><div class="muted">ব্যালেন্স</div><div class="big">৳' + DB.users[me].balance + '</div></div>' +
+
+    '<div class="card"><b>ডিপোজিট</b> <span class="muted">(সর্বনিম্ন ৳' + S().minDeposit + ')</span>' +
+    '<p class="muted">এই নম্বরে Send Money করুন:</p><div class="pay">' + esc(S().payNumber) + '</div>' +
+    '<input id="dAmt" type="number" placeholder="টাকার পরিমাণ">' +
+    '<input id="dTrx" placeholder="Transaction ID">' +
+    '<input id="dNum" placeholder="যে নম্বর থেকে পাঠিয়েছেন">' +
+    '<button class="primary" data-act="deposit">রিকোয়েস্ট পাঠান</button></div>' +
+
+    '<div class="card"><b>উইথড্র</b> <span class="muted">(সর্বনিম্ন ৳' + S().minWithdraw + ')</span>' +
+    '<input id="wAmt" type="number" placeholder="টাকার পরিমাণ">' +
+    '<input id="wNum" placeholder="bKash/Nagad নম্বর">' +
+    '<button class="primary" data-act="withdraw">রিকোয়েস্ট পাঠান</button></div>' +
+
+    '<h3>আমার রিকোয়েস্ট</h3>' +
+    (DB.requests.filter(function (r) { return r.phone == me; }).reverse().map(function (r) {
+      return '<div class="card muted">' + (r.kind == "deposit" ? "ডিপোজিট" : "উইথড্র") + ' ৳' + r.amount + ' — ' + statusBn(r.status) + '</div>';
+    }).join("") || '<p class="muted">কোনো রিকোয়েস্ট নেই</p>');
+}
+function statusBn(s) { return { pending: "অপেক্ষমান", done: "অনুমোদিত ✔", rejected: "বাতিল" }[s]; }
+
+function myHTML() {
+  var list = DB.joins.filter(function (j) { return j.phone == me; });
+  return list.map(function (j) {
+    return '<div class="card"><b>' + esc(j.title) + '</b><div class="muted">গেম আইডি: ' + esc(j.ign) + '</div></div>';
+  }).join("") || '<p class="muted">এখনো কোনো ম্যাচে জয়েন করেননি</p>';
+}
+
+/* ===== ৪. অ্যাডমিন প্যানেল ===== */
+function adminLoginHTML() {
+  return '<div class="card"><b>অ্যাডমিন লগইন</b>' +
+    '<input id="apass" type="password" placeholder="পাসওয়ার্ড">' +
+    '<button class="primary" data-act="adminLogin">লগইন</button>' +
+    '<p class="muted">ডিফল্ট পাসওয়ার্ড: admin123 — লগইনের পর সেটিংস থেকে বদলে নিন।</p></div>';
+}
+
+function adminHTML() {
+  var s = S(), h = "";
+
+  h += '<div class="card"><b>সেটিংস</b>' +
+    '<input id="sName" placeholder="অ্যাপের নাম" value="' + esc(s.appName) + '">' +
+    '<input id="sPay" placeholder="পেমেন্ট নম্বর" value="' + esc(s.payNumber) + '">' +
+    '<input id="sDep" type="number" placeholder="মিনিমাম ডিপোজিট" value="' + s.minDeposit + '">' +
+    '<input id="sWd" type="number" placeholder="মিনিমাম উইথড্র" value="' + s.minWithdraw + '">' +
+    '<input id="sPass" placeholder="নতুন অ্যাডমিন পাসওয়ার্ড (বদলাতে চাইলে)">' +
+    '<button class="primary" data-act="saveSettings">সেভ</button></div>';
+
+  h += '<h3>পেন্ডিং রিকোয়েস্ট</h3>';
+  var pend = DB.requests.filter(function (r) { return r.status == "pending"; });
+  h += pend.map(function (r) {
+    return '<div class="card"><b>' + (r.kind == "deposit" ? "ডিপোজিট" : "উইথড্র") + ' ৳' + r.amount + '</b>' +
+      '<div class="muted">ইউজার: ' + esc(r.name) + ' (' + esc(r.phone) + ')<br>নম্বর: ' + esc(r.number) +
+      (r.trx ? '<br>TrxID: ' + esc(r.trx) : '') + '</div>' +
+      '<div class="row" style="margin-top:8px">' +
+      '<button class="primary" data-ok="' + r.id + '">অনুমোদন</button>' +
+      '<button data-no="' + r.id + '">বাতিল</button></div></div>';
+  }).join("") || '<p class="muted">নেই</p>';
+
+  h += '<div class="card"><b>নতুন টুর্নামেন্ট</b>' +
+    '<select id="tType"><option>BR Rank</option><option>CS Rank</option><option>Clash Squad</option><option>Lone Wolf</option><option>Custom Room</option></select>' +
+    '<input id="tTitle" placeholder="নাম"><input id="tFee" type="number" placeholder="এন্ট্রি ফি">' +
+    '<input id="tPrize" type="number" placeholder="প্রাইজ"><input id="tSlots" type="number" placeholder="স্লট">' +
+    '<input id="tTime" placeholder="সময়"><button class="primary" data-act="addTournament">যোগ করুন</button></div>';
+
+  h += '<h3>টুর্নামেন্ট মুছুন</h3>' + DB.tournaments.map(function (t) {
+    return '<div class="card row">' + esc(t.title) + '<button data-del="' + t.id + '">মুছুন</button></div>';
+  }).join("");
+
+  h += '<h3>জয়েন তালিকা</h3>' + (DB.joins.map(function (j) {
+    return '<div class="card muted">' + esc(j.title) + ' — ' + esc(j.ign) + ' (' + esc(j.phone) + ')</div>';
+  }).join("") || '<p class="muted">নেই</p>');
+
+  h += '<h3>ইউজার</h3>' + (Object.keys(DB.users).map(function (p) {
+    return '<div class="card row"><span>' + esc(DB.users[p].name) + ' (' + esc(p) + ')<br><span class="muted">৳' + DB.users[p].balance + '</span></span>' +
+      '<button data-bal="' + esc(p) + '">ব্যালেন্স বদলান</button></div>';
+  }).join("") || '<p class="muted">নেই</p>');
+
+  h += '<div class="row"><button data-act="adminLogout">অ্যাডমিন লগআউট</button></div>';
+  return h;
+}
+
+/* ===== ৫. বাটন ক্লিকের কাজ ===== */
+document.addEventListener("click", function (e) {
+  var d = e.target.dataset;
+  if (!d) return;
+
+  if (d.tab) { tab = d.tab; render(); return; }
+
+  if (d.act == "login") {
+    var name = val("lname"), phone = val("lphone");
+    if (!name || phone.length < 11) { alert("নাম ও সঠিক নম্বর দিন"); return; }
+    if (!DB.users[phone]) DB.users[phone] = { name: name, balance: 0 };
+    me = phone; localStorage.setItem(KEY + "_me", me); save(); render(); return;
+  }
+  if (d.join) {
+    var t = DB.tournaments.filter(function (x) { return x.id == d.join; })[0];
+    if (!me) { alert("আগে লগইন করুন"); return; }
+    if (DB.joins.some(function (j) { return j.phone == me && j.tid == t.id; })) { alert("আগেই জয়েন করেছেন"); return; }
+    if (DB.users[me].balance < t.fee) { alert("ব্যালেন্স কম। ওয়ালেটে ডিপোজিট করুন"); return; }
+    var ign = prompt("আপনার Free Fire গেম আইডি/নাম"); if (!ign) return;
+    DB.users[me].balance -= t.fee;
+    DB.joins.push({ phone: me, tid: t.id, title: t.title, ign: ign });
+    save(); render(); alert("জয়েন সফল ✔"); return;
+  }
+  if (d.act == "deposit" || d.act == "withdraw") {
+    var dep = d.act == "deposit";
+    var amt = +val(dep ? "dAmt" : "wAmt"), num = val(dep ? "dNum" : "wNum"), trx = val("dTrx");
+    var min = dep ? S().minDeposit : S().minWithdraw;
+    if (!(amt >= min)) { alert("সর্বনিম্ন ৳" + min); return; }
+    if (!num || (dep && !trx)) { alert("সব তথ্য দিন"); return; }
+    if (!dep && amt > DB.users[me].balance) { alert("ব্যালেন্স কম"); return; }
+    DB.requests.push({ id: uid(), kind: d.act, phone: me, name: DB.users[me].name, amount: amt, number: num, trx: dep ? trx : "", status: "pending" });
+    save(); render(); alert("রিকোয়েস্ট পাঠানো হয়েছে ✔"); return;
+  }
+
+  if (d.act == "adminLogin") {
+    if (val("apass") == S().adminPass) { isAdmin = true; sessionStorage.setItem(KEY + "_admin", "1"); render(); }
+    else alert("ভুল পাসওয়ার্ড");
+    return;
+  }
+  if (d.act == "adminLogout") { isAdmin = false; sessionStorage.removeItem(KEY + "_admin"); render(); return; }
+  if (!isAdmin) return;
+
+  if (d.act == "saveSettings") {
+    var s = S();
+    s.appName = val("sName") || s.appName; s.payNumber = val("sPay") || s.payNumber;
+    s.minDeposit = +val("sDep") || s.minDeposit; s.minWithdraw = +val("sWd") || s.minWithdraw;
+    if (val("sPass")) s.adminPass = val("sPass");
+    save(); render(); alert("সেভ হয়েছে ✔"); return;
+  }
+  if (d.act == "addTournament") {
+    if (!val("tTitle")) { alert("নাম দিন"); return; }
+    DB.tournaments.push({ id: uid(), type: val("tType"), title: val("tTitle"), fee: +val("tFee"), prize: +val("tPrize"), slots: +val("tSlots"), time: val("tTime") });
+    save(); render(); return;
+  }
+  if (d.del) { DB.tournaments = DB.tournaments.filter(function (x) { return x.id != d.del; }); save(); render(); return; }
+
+  if (d.ok || d.no) {
+    var r = DB.requests.filter(function (x) { return x.id == (d.ok || d.no); })[0];
+    if (d.no) { r.status = "rejected"; }
+    else {
+      var u = DB.users[r.phone];
+      if (r.kind == "deposit") u.balance += r.amount;
+      else { if (u.balance < r.amount) { alert("ব্যালেন্স অপর্যাপ্ত"); return; } u.balance -= r.amount; }
+      r.status = "done";
+    }
+    save(); render(); return;
+  }
+  if (d.bal) {
+    var nb = prompt("নতুন ব্যালেন্স লিখুন", DB.users[d.bal].balance);
+    if (nb !== null && !isNaN(+nb)) { DB.users[d.bal].balance = +nb; save(); render(); }
+  }
+});
+
+render();
+</script>
+</body>
+</html>
